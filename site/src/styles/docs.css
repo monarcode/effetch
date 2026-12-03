@@ -37,6 +37,16 @@ body {
 	outline-offset: -2px;
 }
 
+/* The skip link, which shows on the first Tab: ink on a rule border,
+   square and flat, as the popovers are. */
+a[href="#nd-page"] {
+	background: var(--color-ink);
+	color: var(--color-paper);
+	border: 1px solid var(--color-rule);
+	border-radius: 0;
+	box-shadow: none;
+}
+
 /* --- The sidebar ------------------------------------------------------ */
 
 #nd-sidebar {
