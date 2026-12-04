@@ -18,14 +18,17 @@ build, then runs the example's `main.ts` with Node.js. That needs Node.js
 arguments, which their `main.ts` lists, such as
 `pnpm example github facebook/react`.
 
-`pnpm example store-react` starts that app's dev server instead: open the
-address it prints. It's a package of its own in the workspace, so
-`pnpm install` at the root installs React, TanStack Router and Vite for it.
+`pnpm example store-react` and `pnpm example store-ui` start those apps'
+dev servers instead: open the address they print. Each is a package of its
+own in the workspace, so `pnpm install` at the root installs what it needs,
+such as React, TanStack Router and Vite.
 
 The examples call public services, which can be slow, rate-limited or down.
 Their tests don't: each one runs against a fake backend made with
 `FetchTest`, offline, as part of `pnpm test`. To run only the examples'
-tests, use `pnpm vitest run examples`.
+tests, use `pnpm vitest run examples`. `store-ui`'s tests run apart, with
+`pnpm run test:ui`: Effect UI needs Effect 4.2 or later, and CI runs
+`pnpm test` on older Effect versions too.
 
 ## The examples
 
@@ -40,6 +43,7 @@ Read them in this order. Each one builds on what the ones before it show.
 | [`bff/`](bff)                 | A server that calls DummyJSON, and a browser client that calls the server over Effect RPC.                         | `Fetch.errorCodec`: the call's errors cross to the client as JSON, and come back as the same classes. The example prints what crossed.                                                                                                                                                          |
 | [`store/`](store)             | A shop app in modules: products and a cart, with a workflow that buys the cheapest product.                        | A feature-sliced layout, endpoints next to their module's schemas, a workflow with domain errors, a `ManagedRuntime` for the UI, and testing the workflow.                                                                                                                                      |
 | [`store-react/`](store-react) | The `store/` modules behind a React app: categories, pages of products, a product's page, and buying the cheapest. | TanStack Router loaders that run their calls with the store's `ManagedRuntime` and the route's abort signal, `ProductNotFound` as the router's not-found, typed errors in an error component, search params checked by an Effect schema, a form that runs the workflow, and testing the routes. |
+| [`store-ui/`](store-ui)       | The same screens as an Effect UI app, rendered on the server and hydrated in the browser.                          | Effetch's calls as Effect UI queries and a Command, their schemas read from the endpoints, `Fetch.errorCodec` with `redact` for what the page ships, `ProductNotFound` in the view, the page number in the URL, and testing the pages with `ssr` and a Play.                                    |
 
 Each example's files start with a comment that says what they're for. The
 APIs:
@@ -183,3 +187,56 @@ store-react/
 Here, Effetch comes from the repository's `src`, and Effect from the root's
 dependencies, so the app and the modules share one copy of each. In your
 own app, install both.
+
+## `store-ui/`: the modules behind an Effect UI app
+
+```text
+store-ui/
+├── src/
+│   ├── store.ts            the store's modules, client and endpoints, from store/
+│   ├── errors.ts           storeErrors: the error codec every query uses
+│   ├── queries.ts          the queries the pages read, and the BuyCheapest Command
+│   ├── routes.ts           the app's URLs
+│   ├── App.ts              the root: the header, and the page for the route
+│   ├── pages/
+│   │   ├── HomePage.ts     /: the categories
+│   │   ├── CategoryPage.ts /categories/:category?page=2: a page of products, and buying
+│   │   └── ProductPage.ts  /products/:id: a product, or the page that says there's none
+│   ├── messages.ts         what the pages say about each error
+│   ├── entry.server.ts     renders each page on the server
+│   ├── entry.client.ts     hydrates it in the browser
+│   ├── styles.css
+│   └── app.test.ts         the pages and the purchase, against a fake backend
+├── index.html
+├── vite.config.ts
+├── vitest.config.ts
+├── tsconfig.json
+└── package.json
+```
+
+1. **A query's schemas come from its endpoint.** Its `success` is the
+   endpoint's `output`, and its `error` is `storeErrors(endpoint)`, which
+   names the client and the `TimeoutError` its plugins add. Its body is the
+   call, on the endpoints the store's modules bind. The queries need those
+   schemas, which the modules' `public.ts` files don't export, so
+   `src/store.ts` reads them from the modules' contracts.
+2. **Each page provides the layers its queries need,** on the store's
+   modules and client. The entries provide only the platform's: the router
+   and an `HttpClient`.
+3. **The server renders each page with its queries' results, and ships them
+   in the HTML,** failures included. Anyone can read the page, so
+   `storeErrors` passes `redact: true`: an error's URL goes as its path,
+   and an `HttpError` sends only the fields `StoreApiError` declares.
+4. **Errors reach the view typed.** A 404 is a `ProductNotFound`, in the
+   browser as on the server, and the product page tells it apart by its
+   tag. `describeError` reads the rest by tag, so a new kind of error fails
+   to compile there.
+5. **Buying is a Command,** `BuyCheapest`, around the store's `buyCheapest`
+   workflow. It fails with `NothingToBuy`, `OutOfStock` or what its calls
+   fail with, and the page maps each to a message with `Command.match`.
+6. **The page number is in the URL,** checked by the route's schema, so a
+   link or a reload shows the same page.
+
+The server render waits up to two seconds for the queries, which leaves the
+store's `retry` plugin room to try again, and the tests render with the same
+budget. Effect UI needs Effect 4.2 or later, and Effect marks it unstable.

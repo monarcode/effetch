@@ -25,7 +25,9 @@ Through 0.1.x, these stay as they are:
   their types, and the behavior these docs describe.
 - **What errors send.** The fields of the JSON that `Fetch.errorCodec` and
   the error classes encode to, so a server and a browser on different 0.1.x
-  versions still read each other's errors.
+  versions still read each other's errors. One exception: what
+  `Fetch.errorCodec` sends with `redact: true`, an option added in 0.1.1,
+  needs 0.1.1 or later on the side that decodes it.
 - **What Effetch supports.** TypeScript 5.7 and later, and the runtimes on
   this page. Dropping one of them is a breaking change.
 

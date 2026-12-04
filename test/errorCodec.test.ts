@@ -777,3 +777,264 @@ describe("Fetch.errorCodec", () => {
 		}),
 	);
 });
+
+describe("Fetch.errorCodec with redact", () => {
+	it.effect("sends an HttpError's path and declared body, not its text", () =>
+		Effect.gen(function* () {
+			const { todos, error } = yield* failWith(
+				reply.json(
+					{ code: "rate_limited", stack: "at db.ts:12" },
+					{ status: 429, headers: { "set-cookie": "session=secret" } },
+				),
+			);
+			const schema = Fetch.errorCodec(todos, { redact: true });
+			const wire = send(schema, error);
+			expect(JSON.parse(wire)).toStrictEqual({
+				_tag: "HttpError",
+				method: "GET",
+				url: "/todos/9",
+				status: 429,
+				body: { code: "rate_limited" },
+			});
+			expect(wire).not.toContain("api.test");
+			expect(wire).not.toContain("db.ts");
+			expect(wire).not.toContain("secret");
+			const back = receive(schema, wire) as Fetch.HttpError.With<ApiProblem>;
+			expect(back).toBeInstanceOf(Fetch.HttpError);
+			expect(back.body).toBeInstanceOf(ApiProblem);
+			expect(back.body?.retryable).toBe(true);
+			// The body as it was sent stands in for the response's text.
+			expect(back.text).toBe('{"code":"rate_limited"}');
+			expect(Object.keys(back.headers)).toStrictEqual([]);
+			expect(back.message).toBe("GET /todos/9: HTTP 429");
+		}),
+	);
+
+	it.effect("sends no body that didn't match the error schema", () =>
+		Effect.gen(function* () {
+			const { todos, error } = yield* failWith(
+				reply.text("Bad gateway at 10.0.0.7", { status: 502 }),
+			);
+			const schema = Fetch.errorCodec(todos, { redact: true });
+			const wire = send(schema, error);
+			expect(JSON.parse(wire)).toStrictEqual({
+				_tag: "HttpError",
+				method: "GET",
+				url: "/todos/9",
+				status: 502,
+			});
+			const back = receive(schema, wire) as Fetch.HttpError;
+			expect(back.body).toBeUndefined();
+			expect(back.text).toBe("");
+		}),
+	);
+
+	it("sends no body without an error schema", () => {
+		const schema = Fetch.errorCodec({}, { redact: true });
+		const error = new Fetch.HttpError({
+			method: "GET",
+			url: "https://api.test/x",
+			status: 500,
+			headers: Headers.empty,
+			text: '{"a":1,"stack":"at db.ts:12"}',
+			body: { a: 1, stack: "at db.ts:12" },
+		});
+		const wire = send(schema, error);
+		expect(JSON.parse(wire)).toStrictEqual({
+			_tag: "HttpError",
+			method: "GET",
+			url: "/x",
+			status: 500,
+		});
+		expect((receive(schema, wire) as Fetch.HttpError).body).toBeUndefined();
+	});
+
+	it("sends no body that doesn't encode with the error schema", () => {
+		const schema = Fetch.errorCodec({ error: ApiProblem }, { redact: true });
+		const error = new Fetch.HttpError({
+			method: "GET",
+			url: "/x",
+			status: 500,
+			headers: Headers.empty,
+			text: "",
+			body: { code: 1 },
+		});
+		// The body isn't an ApiProblem, so it doesn't encode.
+		expect(JSON.parse(send(schema, error as never))).not.toHaveProperty(
+			"body",
+		);
+	});
+
+	it.effect("sends a NetworkError's path", () =>
+		Effect.gen(function* () {
+			const { todos, error } = yield* failWith(failure());
+			const schema = Fetch.errorCodec(todos, { redact: true });
+			const wire = send(schema, error);
+			expect(JSON.parse(wire)).toStrictEqual({
+				_tag: "NetworkError",
+				method: "GET",
+				url: "/todos/9",
+			});
+			const back = receive(schema, wire);
+			expect(back).toBeInstanceOf(Fetch.NetworkError);
+			expect((back as Fetch.NetworkError).url).toBe("/todos/9");
+		}),
+	);
+
+	it.effect(
+		"sends a DecodeError's path, and a message that doesn't quote the body",
+		() =>
+			Effect.gen(function* () {
+				const { todos, error } = yield* failWith(
+					reply.json({ id: "nine" }),
+				);
+				const decodeError = error as Fetch.DecodeError;
+				const quoting = new Fetch.DecodeError({
+					method: decodeError.method,
+					url: decodeError.url,
+					status: decodeError.status,
+					issue: decodeError.issue,
+					message: 'Expected "open" | "done", got "token=secret"',
+				});
+				const schema = Fetch.errorCodec(todos, { redact: true });
+				for (const sent of [decodeError, quoting]) {
+					const wire = send(schema, sent);
+					expect(wire).not.toContain("secret");
+					expect(JSON.parse(wire)).toStrictEqual({
+						_tag: "DecodeError",
+						method: "GET",
+						url: "/todos/9",
+						status: 200,
+						message: "The response body couldn't be decoded",
+					});
+					const back = receive(schema, wire) as Fetch.DecodeError;
+					expect(back).toBeInstanceOf(Fetch.DecodeError);
+					expect(back.message).toBe(
+						"The response body couldn't be decoded",
+					);
+				}
+			}),
+	);
+
+	it("sends a TimeoutError's path", () => {
+		const timedOut = new TimeoutError({
+			method: "GET",
+			url: "https://orders.internal:8080/v2/orders",
+			duration: "5s",
+		});
+		const schema = Fetch.errorCodec(
+			{},
+			{ errors: [TimeoutError], redact: true },
+		);
+		const wire = send(schema, timedOut);
+		expect(JSON.parse(wire)).toStrictEqual({
+			_tag: "TimeoutError",
+			method: "GET",
+			url: "/v2/orders",
+			duration: "5s",
+		});
+		const back = receive(schema, wire);
+		expect(back).toBeInstanceOf(TimeoutError);
+		expect((back as TimeoutError).message).toBe(
+			"GET /v2/orders: timed out after 5s",
+		);
+	});
+
+	it("sends a TimeoutError's path whichever schema in errors sends it", () => {
+		const timedOut = new TimeoutError({
+			method: "GET",
+			url: "https://api.test/x",
+			duration: "5s",
+		});
+		const forms = [
+			Schema.Union([TimeoutError, TodoNotFound]),
+			TimeoutError.annotate({ description: "A plugin's error" }),
+			Schema.Union([TimeoutError, TodoNotFound]).annotate({
+				identifier: "PluginErrors",
+			}),
+			Schema.Union([TimeoutError, TodoNotFound], { mode: "oneOf" }),
+		];
+		for (const form of forms) {
+			const schema = Fetch.errorCodec({}, { errors: [form], redact: true });
+			const wire = send(schema, timedOut);
+			expect(wire).not.toContain("api.test");
+			expect(receive(schema, wire)).toBeInstanceOf(TimeoutError);
+		}
+	});
+
+	it.effect(
+		"keeps the body when a redacted error is sent on without redact",
+		() =>
+			Effect.gen(function* () {
+				const { todos, error } = yield* failWith(
+					reply.json({ code: "rate_limited" }, { status: 429 }),
+				);
+				const redacted = Fetch.errorCodec(todos, { redact: true });
+				const plain = Fetch.errorCodec(todos);
+				const first = receive(redacted, send(redacted, error));
+				const second = receive(plain, send(plain, first as never));
+				expect(
+					(second as Fetch.HttpError.With<ApiProblem>).body,
+				).toBeInstanceOf(ApiProblem);
+			}),
+	);
+
+	it.effect("sends the statusErrors errors as their schemas encode them", () =>
+		Effect.gen(function* () {
+			const { todos, error } = yield* failWith(
+				reply.json({ id: 9 }, { status: 404 }),
+			);
+			const schema = Fetch.errorCodec(todos, { redact: true });
+			const wire = send(schema, error);
+			expect(JSON.parse(wire)).toStrictEqual({
+				_tag: "TodoNotFound",
+				id: 9,
+			});
+			expect(receive(schema, wire)).toBeInstanceOf(TodoNotFound);
+		}),
+	);
+
+	it.effect("decodes what either setting sends", () =>
+		Effect.gen(function* () {
+			const { todos, error } = yield* failWith(
+				reply.json({ code: "rate_limited" }, { status: 429 }),
+			);
+			const plain = Fetch.errorCodec(todos);
+			const redacted = Fetch.errorCodec(todos, { redact: true });
+			const fromRedacted = receive(
+				plain,
+				send(redacted, error),
+			) as Fetch.HttpError.With<ApiProblem>;
+			expect(fromRedacted.body).toBeInstanceOf(ApiProblem);
+			expect(fromRedacted.text).toBe('{"code":"rate_limited"}');
+			const fromPlain = receive(
+				redacted,
+				send(plain, error),
+			) as Fetch.HttpError.With<ApiProblem>;
+			expect(fromPlain.body).toBeInstanceOf(ApiProblem);
+			expect(fromPlain.text).toBe('{"code":"rate_limited"}');
+			expect(fromPlain.url).toBe("https://api.test/todos/9");
+		}),
+	);
+
+	it("keeps a URL that's already a path", () => {
+		const schema = Fetch.errorCodec({}, { redact: true });
+		const error = new Fetch.NetworkError({
+			method: "GET",
+			url: "/api/x",
+			cause: new TypeError("fetch failed"),
+		});
+		expect(JSON.parse(send(schema, error))).toMatchObject({ url: "/api/x" });
+	});
+
+	it("sends the default wire format when redact is false", () => {
+		const error = new Fetch.NetworkError({
+			method: "GET",
+			url: "https://api.test/x",
+			cause: new TypeError("fetch failed"),
+		});
+		expect(send(Fetch.errorCodec({}, { redact: false }), error)).toBe(
+			send(Fetch.errorCodec({}), error),
+		);
+	});
+});

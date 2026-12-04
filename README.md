@@ -143,6 +143,8 @@ Calling an API from a web page on another origin? Read
 - [Streaming responses](https://effetch.monarcode.dev/docs/streaming) and
   [Pagination](https://effetch.monarcode.dev/docs/pagination).
 - [Structure an app](https://effetch.monarcode.dev/docs/structuring-an-app).
+- [Use with Effect UI](https://effetch.monarcode.dev/docs/effect-ui): calls in
+  queries and Commands, rendered on the server.
 - [Testing](https://effetch.monarcode.dev/docs/testing): test calls against a fake backend made
   from your endpoints.
 - [Platform notes](https://effetch.monarcode.dev/docs/platforms): browsers and React Native.
@@ -173,6 +175,8 @@ against free public APIs, with no key needed. Run one with
 - [`store-react/`](examples/store-react): the same modules behind a React
   app, whose TanStack Router loaders cancel their requests when you leave
   the page.
+- [`store-ui/`](examples/store-ui): the same screens as an Effect UI app,
+  rendered on the server, with its queries' errors sent to the browser.
 
 Each one has tests that run offline, against a fake backend. Its
 [README](examples/README.md) says how to run them, and what each shows.
