@@ -148,6 +148,51 @@ describe("Fetch.errorCodec", () => {
 		expectTypeOf<Rpc.Error<typeof GetTodo>>().toEqualTypeOf<CallErrors>();
 	});
 
+	it("keeps the errors and services with redact", () => {
+		const schema = Fetch.errorCodec(todos, {
+			errors: [TimeoutError],
+			redact: true,
+		});
+		expectTypeOf(schema).toEqualTypeOf<
+			Fetch.ErrorCodec<CallErrors, never, never>
+		>();
+	});
+
+	it("needs the error schema's encoding services with redact only", () => {
+		interface Signer {
+			readonly _: unique symbol;
+		}
+		type Problem = { readonly code: string };
+		const SignedProblem = Schema.Struct({
+			code: Schema.String,
+		}) as unknown as Schema.Codec<Problem, Problem, never, Signer>;
+		type Errors =
+			| Fetch.NetworkError
+			| Fetch.HttpError.With<Problem>
+			| Fetch.DecodeError;
+
+		const plain = Fetch.errorCodec({ error: SignedProblem });
+		expectTypeOf(plain).toEqualTypeOf<
+			Fetch.ErrorCodec<Errors, never, never>
+		>();
+		const off = Fetch.errorCodec({ error: SignedProblem }, { redact: false });
+		expectTypeOf(off).toEqualTypeOf<Fetch.ErrorCodec<Errors, never, never>>();
+		const redacted = Fetch.errorCodec(
+			{ error: SignedProblem },
+			{ redact: true },
+		);
+		expectTypeOf(redacted).toEqualTypeOf<
+			Fetch.ErrorCodec<Errors, never, Signer>
+		>();
+		const maybe = Fetch.errorCodec(
+			{ error: SignedProblem },
+			{ redact: Math.random() > 0.5 },
+		);
+		expectTypeOf(maybe).toEqualTypeOf<
+			Fetch.ErrorCodec<Errors, never, Signer>
+		>();
+	});
+
 	it("rejects a client without a config", () => {
 		// @ts-expect-error: `client` must be a Fetch.Service class or have one's `config`.
 		Fetch.errorCodec(getTodo, { client: {} });

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const source = (file: string) => path.resolve(import.meta.dirname, "src", file);
 
@@ -22,6 +22,9 @@ export default defineConfig({
 	},
 	test: {
 		include: ["test/**/*.test.ts", "examples/**/*.test.ts"],
+		// `store-ui` uses Effect UI, which needs Effect 4.2, and CI runs these
+		// tests on older versions too. `pnpm run test:ui` runs its tests.
+		exclude: [...configDefaults.exclude, "examples/store-ui/**"],
 		typecheck: {
 			enabled: true,
 			include: ["test/**/*.test-d.ts"],

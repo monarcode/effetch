@@ -1,0 +1,14 @@
+{
+	"name": "effetch-example-store-ui",
+	"private": true,
+	"description": "The store example's modules behind an Effect UI app, rendered on the server and hydrated in the browser",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview"
+	},
+	"devDependencies": {
+		"vite": "8.4.1"
+	}
+}

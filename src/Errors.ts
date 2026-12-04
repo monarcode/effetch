@@ -114,6 +114,9 @@ export class NetworkError extends Schema.TaggedError<NetworkError>()(
  *   `<redacted>` when the error is logged or passed to `JSON.stringify`.
  *   The error's JSON encoding leaves them out (see below).
  * - `text`: the raw response body, always (`""` if it couldn't be read).
+ *   An error decoded from what `Fetch.errorCodec` sends with `redact`
+ *   has the body as it was sent instead, as JSON, or `""` when no body
+ *   was sent.
  * - `body`: the body decoded with the call's `error` schema (or the
  *   client's `defaultError`), or `undefined` if it didn't match. Without an
  *   `error` schema, `body` is the parsed JSON when `text` is valid JSON,

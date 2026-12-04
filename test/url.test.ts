@@ -5,6 +5,7 @@ import {
 	hasQueryOrFragment,
 	isAbsoluteUrl,
 	joinUrl,
+	urlPath,
 } from "../src/internal/url.js";
 
 describe("isAbsoluteUrl", () => {
@@ -103,5 +104,44 @@ describe("hasQueryOrFragment", () => {
 		expect(hasQueryOrFragment("https://a.test/v1#frag")).toBe(true);
 		expect(hasQueryOrFragment("https://a.test/v1")).toBe(false);
 		expect(hasQueryOrFragment("https://a.test:3000/v1/")).toBe(false);
+	});
+});
+
+describe("urlPath", () => {
+	it("drops the scheme and host", () => {
+		expect(urlPath("https://api.test/todos/1")).toBe("/todos/1");
+		expect(urlPath("http://orders.internal:8080/v2/orders")).toBe(
+			"/v2/orders",
+		);
+		expect(urlPath("HTTPS://API.TEST/x")).toBe("/x");
+		expect(urlPath("http://[::1]:3000/x")).toBe("/x");
+		expect(urlPath("https://user:pass@api.test/x")).toBe("/x");
+		expect(urlPath("//api.test/x")).toBe("/x");
+	});
+
+	it("drops the host from URLs a URL parser would still read", () => {
+		expect(urlPath(" https://api.test/x")).toBe("/x");
+		expect(urlPath("\thttps://api.test/x")).toBe("/x");
+		expect(urlPath("https:/api.test/x")).toBe("/x");
+		expect(urlPath("https:api.test/x")).toBe("/x");
+		expect(urlPath("http:\\\\api.test\\x")).toBe("\\x");
+		expect(urlPath("\\\\api.test/x")).toBe("/x");
+		expect(urlPath("localhost:3000/x")).toBe("/x");
+	});
+
+	it("gives / for a URL with no path", () => {
+		expect(urlPath("https://api.test")).toBe("/");
+		expect(urlPath("https://api.test?key=secret")).toBe("/");
+	});
+
+	it("drops the query string and fragment", () => {
+		expect(urlPath("https://api.test/x?key=secret#top")).toBe("/x");
+		expect(urlPath("/x?key=secret")).toBe("/x");
+	});
+
+	it("keeps a URL that has no host as it is", () => {
+		expect(urlPath("/api/todos/1")).toBe("/api/todos/1");
+		expect(urlPath("todos/1")).toBe("todos/1");
+		expect(urlPath("")).toBe("");
 	});
 });

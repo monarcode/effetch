@@ -2,6 +2,33 @@
 
 All notable changes to `@monarcode/effetch`, newest first.
 
+## Unreleased
+
+### Added
+
+- `Fetch.errorCodec` takes `redact: true`, to send less where anyone can
+  read what's sent, as in a server-rendered page:
+  - Each URL goes as its path, without the scheme and host, so the address
+    of a backend your server calls stays on the server. That's the `url` of
+    an `HttpError`, a `NetworkError`, a `DecodeError`, and a `TimeoutError`
+    given in `errors`.
+  - An `HttpError` sends its `body`, as the call's error schema encodes it,
+    in place of the response's `text`, so a struct or a class sends only
+    the fields it declares. On the other side, `text` is the body as it
+    was sent, as JSON. Without an error schema, or when the body didn't
+    match it, no body goes, and `text` is `""`.
+  - A `DecodeError` sends a `message` that doesn't quote the response.
+
+  Without `redact`, a codec sends what it did in 0.1.0. Either way, it
+  decodes what both settings send. Effetch 0.1.0 can't decode what `redact`
+  sends, so the side that decodes needs 0.1.1 or later. `redact` changes
+  what's sent, not the error the server keeps, so a server-rendered page
+  should show an error's `_tag` and `status`, and its `body` when the call
+  has an error schema, not its `url`, `message` or `text`. A new page,
+  [Use with Effect UI](https://effetch.monarcode.dev/docs/effect-ui),
+  shows Effetch's calls in Effect UI's queries and commands, and when to
+  use `redact`.
+
 ## 0.1.0
 
 The first stable release. From here, an update within 0.1.x doesn't break

@@ -12,8 +12,11 @@ other side decodes, so it catches the same errors, with the same types, as
 the server did.
 
 Before you send one, decide whether you should. An `HttpError` carries the
-URL your server called and the backend's response text. Often the browser
-needs less: catch the error on the server, and send an error of your own.
+URL your server called, host and all, and the backend's response text.
+Often the browser needs less. Pass `redact: true` to send the URL's path
+and only the body fields your error schema declares, as
+[Send less](#send-less) shows, or catch the error on the server and send an
+error of your own.
 
 ## Send a call's errors over an RPC
 
@@ -139,8 +142,9 @@ Each error goes as JSON, and some of its fields stay on the server:
 
 The URL and the response text do go, and so does a `DecodeError`'s
 `message`, which can quote values from the response body. Keep secrets out
-of the URLs your server calls and out of the backend's responses, or catch
-the error and send one of your own.
+of the URLs your server calls and out of the backend's responses, pass
+`redact: true` as [Send less](#send-less) shows, or catch the error and send
+one of your own.
 
 A `statusErrors` error, or one of `errors`, whose schema sends no `_tag`
 goes with its schema's name: the `_tag` it leaves out, as
@@ -163,6 +167,69 @@ export const ApiProblem = Schema.Struct({ code: Schema.String }).annotate({
   identifier: "ApiProblem",
 });
 ```
+
+## Send less
+
+Where anyone can read what's sent, as in a server-rendered page that
+carries its failed queries, pass `redact: true`:
+
+```ts
+import * as Schema from "effect/Schema";
+
+import { Fetch } from "@monarcode/effetch";
+import { TimeoutError, timeout } from "@monarcode/effetch/plugins";
+
+class ApiProblem extends Schema.Class<ApiProblem>("ApiProblem")({
+  code: Schema.String,
+}) {}
+
+class Api extends Fetch.Service<Api>()("Api", {
+  baseUrl: "https://todos.internal:8080",
+  defaultError: ApiProblem,
+  plugins: [timeout({ duration: "5 seconds" })],
+}) {}
+
+const getTodo = Fetch.endpoint("GET /todos/:id", {
+  output: Schema.Struct({ id: Schema.Finite, title: Schema.String }),
+});
+
+export const errors = Fetch.errorCodec(getTodo, {
+  client: Api,
+  errors: [TimeoutError],
+  redact: true,
+});
+```
+
+Each error then sends less than the table in [What's sent](#whats-sent)
+shows:
+
+- **The URL goes as its path,** `/todos/7` in place of
+  `https://todos.internal:8080/todos/7`, so the address of a backend your
+  server calls stays on the server. That's the `url` of an `HttpError`, a
+  `NetworkError`, a `DecodeError`, and a `TimeoutError` given in `errors`.
+- **An `HttpError` sends `body`, not `text`.** The body goes as the call's
+  error schema encodes it, so a struct or a class like `ApiProblem` sends
+  only the fields it declares: `{ "code": "db_down" }`, without the `stack`
+  the backend added. A schema that takes any JSON, such as
+  `Schema.Unknown`, sends all of it. On the other side, `body` is an
+  `ApiProblem` again, and `text` is the body as it was sent, as JSON.
+  Without an error schema, or when the response didn't match it, no body
+  goes, and `text` is `""`.
+- **A `DecodeError` sends a fixed `message`,** which doesn't quote the
+  response.
+
+Your `statusErrors` errors, and the rest of `errors`, send what their own
+schemas encode either way. A codec decodes what both settings send, but
+Effetch 0.1.0 can't decode what `redact` sends, so the side that decodes
+needs 0.1.1 or later.
+
+`redact` changes what's sent, not the error the server keeps. When the
+server also shows the error, as a server-rendered page does in its HTML,
+show the fields both sides have the same: `_tag`, `method`, `status`, and
+`body` when the call has an error schema. Not `url`, `message` or `text`,
+nor `body` without an error schema, which the server has in full and the
+browser doesn't get.
+[Use with Effect UI](/docs/effect-ui#render-what-both-sides-have) shows why.
 
 ## Use the error classes on their own
 
@@ -195,3 +262,5 @@ body back, use `Fetch.errorCodec`.
 - [Errors by status](/docs/errors/status-errors): turn statuses into errors
   of your own, which the schema sends too.
 - [Endpoints](/docs/endpoints): define the endpoints whose errors you send.
+- [Use with Effect UI](/docs/effect-ui): send a query's errors from a
+  server-rendered page.

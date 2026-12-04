@@ -19,12 +19,13 @@ pnpm example github
 
 This builds the package if its source has changed, then runs the
 example's `main.ts`. It needs Node.js 22.18 or later, which runs TypeScript
-files as they are. `pnpm example store-react` starts that app's dev server
-instead.
+files as they are. `pnpm example store-react` and `pnpm example store-ui`
+start those apps' dev servers instead.
 
 The public APIs can be slow, rate-limited or down. The examples' tests
 don't call them: each one runs against a fake backend made with
-`FetchTest`, offline. Run them with `pnpm vitest run examples`.
+`FetchTest`, offline. Run them with `pnpm vitest run examples`, and
+`store-ui`'s with `pnpm run test:ui`.
 
 The examples on the `main` branch can be ahead of the latest release. To
 read them as they were at your version, switch GitHub's branch menu to that
@@ -60,11 +61,16 @@ Read them in this order, since each builds on the ones before it:
   signal, so leaving a page cancels its request. A missing product is the
   router's not-found page, and the other errors reach the route's error
   component, typed.
+- [`store-ui/`](https://github.com/monarcode/effetch/tree/main/examples/store-ui):
+  the same screens as an Effect UI app, rendered on the server and hydrated
+  in the browser. Its queries and its Command read their schemas from the
+  endpoints, and the page ships failed queries with `redact`, as
+  [Use with Effect UI](/docs/effect-ui) explains.
 
 The examples'
 [README](https://github.com/monarcode/effetch/blob/main/examples/README.md)
-lists the APIs each one calls, and explains how `store/` and
-`store-react/` are laid out.
+lists the APIs each one calls, and explains how `store/`, `store-react/`
+and `store-ui/` are laid out.
 
 ## What's next
 

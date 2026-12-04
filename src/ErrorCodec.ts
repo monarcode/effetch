@@ -8,8 +8,10 @@ import * as SchemaParser from "effect/SchemaParser";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { DecodeError, HttpError, NetworkError } from "./Errors.js";
+import { encodeJson } from "./internal/json.js";
 import { parseErrorBody, readErrorBody } from "./internal/response.js";
 import { joinStatusErrors, sentTagOf, tagOf } from "./internal/statusErrors.js";
+import { urlPath } from "./internal/url.js";
 import type {
 	AnySchema,
 	CallError,
@@ -17,6 +19,7 @@ import type {
 	StatusErrorMap,
 	StatusErrorSchema,
 } from "./Options.js";
+import { TimeoutError } from "./plugins/timeout.js";
 import type { StreamFormat } from "./Streams.js";
 
 /**
@@ -106,6 +109,7 @@ export interface ErrorCodecClient {
 export interface ErrorCodecOptions<
 	C extends ErrorCodecClient | undefined = undefined,
 	Es extends ReadonlyArray<AnySchema> = [],
+	Redact extends boolean = boolean,
 > {
 	/**
 	 * The client whose `defaultError` and `statusErrors` to use. Its
@@ -119,6 +123,40 @@ export interface ErrorCodecOptions<
 	 * endpoints and clients don't list. Each must be a schema that encodes.
 	 */
 	readonly errors?: Es | undefined;
+	/**
+	 * If true, sends less, for errors that go where anyone can read them,
+	 * such as a server-rendered page. If false, the default, sends what
+	 * {@link errorCodec} lists. With `true`:
+	 *
+	 * - Each URL goes as its path, without the scheme and host, so the
+	 *   address of a backend your server calls stays on the server. That's
+	 *   the `url` of an `HttpError`, a `NetworkError`, a `DecodeError`, and
+	 *   a `TimeoutError` given in `errors`.
+	 * - An `HttpError` sends its `body`, as the call's error schema encodes
+	 *   it, in place of `text`. A struct or a class sends only the fields it
+	 *   declares, while a schema that takes any JSON, such as
+	 *   `Schema.Unknown`, sends all of it. On the other side, `text` is the
+	 *   body as it was sent, as JSON. Without an error schema, or when the
+	 *   body didn't match it, no body goes, and `text` is `""`.
+	 * - A `DecodeError` sends a `message` that doesn't quote the response.
+	 *
+	 * The `statusErrors` errors, and the rest of `errors`, go as their own
+	 * schemas encode them either way. A codec decodes what both settings
+	 * send, but Effetch 0.1.0 can't decode what `true` sends, so the side
+	 * that decodes needs 0.1.1 or later.
+	 *
+	 * It changes what's sent, not the error the server has. A page the
+	 * server renders shows the server's error, and the browser the one it
+	 * decoded, so render what both have the same: `_tag`, `method`,
+	 * `status`, and `body` when the call has an error schema. Each error's
+	 * `url` and `message`, and an `HttpError`'s `text`, differ, and would
+	 * put the full URL and the response in the page's HTML. So does `body`
+	 * without an error schema: the server's is the whole parsed response,
+	 * and the browser's is `undefined`.
+	 *
+	 * @since 0.1.1
+	 */
+	readonly redact?: Redact | undefined;
 }
 
 /**
@@ -206,44 +244,124 @@ type StatusErrorsOf<S, C> =
 			: never);
 
 /**
- * An `HttpError` as it's sent: no headers, so `set-cookie` and the like
- * stay put, and no `body`, which is decoded again from `text` with `body`,
- * as the call decoded it.
+ * `body` as `schema` encodes it to JSON, or `undefined` when there's no
+ * schema or no body, or it doesn't encode.
  */
-const httpErrorFromText = (body: AnySchema | undefined) =>
+const sentBody = (
+	schema: AnySchema | undefined,
+	body: unknown,
+): Effect.Effect<unknown, never, unknown> =>
+	schema === undefined || body === undefined
+		? Effect.void
+		: Effect.orElseSucceed(encodeJson(schema)(body), () => undefined);
+
+/**
+ * An `HttpError` as it's sent: no headers, so `set-cookie` and the like
+ * stay put. It sends `text`, which the other side decodes `body` from
+ * again with `body`, as the call decoded it. With `redact`, it sends
+ * `body` as `body` encodes it, in place of `text`. It decodes from either,
+ * so a codec reads what both settings send.
+ */
+const httpErrorFromText = (body: AnySchema | undefined, redact: boolean) =>
 	Schema.TaggedStruct("HttpError", {
 		method: Schema.String,
 		url: Schema.String,
 		status: Schema.Finite,
-		text: Schema.String,
+		text: Schema.optionalKey(Schema.String),
+		body: Schema.optionalKey(Schema.Json),
 	}).pipe(
 		Schema.decodeTo(
 			Schema.instanceOf(HttpError, { expected: "an HttpError" }),
 			SchemaTransformation.transformEffect({
-				decode: ({ method, url, status, text }) =>
+				// What `redact` sent has no `text`: the body as it was sent, as
+				// JSON, stands in for it, so passing the error on through another
+				// codec keeps the body.
+				decode: ({ method, url, status, text, body: sent }) =>
 					Effect.map(
-						readErrorBody(parseErrorBody(text), body),
+						readErrorBody(
+							text === undefined ? sent : parseErrorBody(text),
+							body,
+						),
 						(decoded) =>
 							new HttpError({
 								method,
 								url,
 								status,
-								text,
+								text:
+									text ??
+									(sent === undefined ? "" : JSON.stringify(sent)),
 								headers: Headers.empty,
 								body: decoded,
 							}),
 					),
 				encode: (error) =>
-					Effect.succeed({
-						_tag: "HttpError" as const,
-						method: error.method,
-						url: error.url,
-						status: error.status,
-						text: error.text,
-					}),
+					redact
+						? Effect.map(sentBody(body, error.body), (sent) => ({
+								_tag: "HttpError" as const,
+								method: error.method,
+								url: error.url,
+								status: error.status,
+								...(sent === undefined
+									? {}
+									: { body: sent as Schema.Json }),
+							}))
+						: Effect.succeed({
+								_tag: "HttpError" as const,
+								method: error.method,
+								url: error.url,
+								status: error.status,
+								text: error.text,
+							}),
 			}),
 		),
 	);
+
+/** What a `DecodeError` sends as its `message` with `redact`. */
+const redactedMessage = "The response body couldn't be decoded";
+
+/**
+ * `error` as `redact` sends it, when it's one of Effetch's errors that
+ * carry a request's URL: with the URL's path, and a `DecodeError` with a
+ * `message` that doesn't quote the response. Any other value is returned
+ * as it is. It works on the value, so a `TimeoutError` goes with its path
+ * whichever schema in `errors` sends it.
+ */
+const redactUrls = (error: unknown): unknown => {
+	if (error instanceof HttpError) {
+		return new HttpError({
+			method: error.method,
+			url: urlPath(error.url),
+			status: error.status,
+			headers: error.headers,
+			text: error.text,
+			body: error.body,
+		});
+	}
+	if (error instanceof NetworkError) {
+		return new NetworkError({
+			method: error.method,
+			url: urlPath(error.url),
+			cause: error.cause,
+		});
+	}
+	if (error instanceof DecodeError) {
+		return new DecodeError({
+			method: error.method,
+			url: urlPath(error.url),
+			status: error.status,
+			issue: error.issue,
+			message: redactedMessage,
+		});
+	}
+	if (error instanceof TimeoutError) {
+		return new TimeoutError({
+			method: error.method,
+			url: urlPath(error.url),
+			duration: error.duration,
+		});
+	}
+	return error;
+};
 
 /** The `_tag` that sets apart the errors whose schemas send no `_tag`. */
 const untaggedTag = "effetch/UntaggedError";
@@ -621,6 +739,13 @@ const membersOf = (schema: AnySchema): ReadonlyArray<AnySchema> =>
  * your server calls and out of the backend's responses, or catch the error
  * and send one of your own.
  *
+ * Where anyone can read what's sent, as in a server-rendered page, pass
+ * `redact: true`. The URLs then go as their paths, without the backend's
+ * host, an `HttpError` sends only the body fields its error schema
+ * declares, in place of `text`, and a `DecodeError` doesn't quote the
+ * response. See {@link ErrorCodecOptions.redact}. A codec decodes what
+ * either setting sends.
+ *
  * @example
  * ```ts
  * import * as Rpc from "effect/rpc/Rpc";
@@ -664,9 +789,10 @@ export function errorCodec<
 	S extends ErrorCodecSource,
 	C extends ErrorCodecClient | undefined = undefined,
 	const Es extends ReadonlyArray<AnySchema> = [],
+	Redact extends boolean = false,
 >(
 	source: S,
-	options?: ErrorCodecOptions<C, Es>,
+	options?: ErrorCodecOptions<C, Es, Redact>,
 ): ErrorCodec<
 	| NetworkError
 	| ([unknown] extends [BodyOf<S, C>["Type"]]
@@ -684,6 +810,7 @@ export function errorCodec<
 	| Es[number]["DecodingServices"],
 	| StatusErrorSchema<StatusErrorsOf<S, C>>["EncodingServices"]
 	| Es[number]["EncodingServices"]
+	| (true extends Redact ? BodyOf<S, C>["EncodingServices"] : never)
 >;
 export function errorCodec(
 	source: ErrorCodecSource,
@@ -693,6 +820,7 @@ export function errorCodec(
 	>,
 ): unknown {
 	const config = options?.client?.config;
+	const redact = options?.redact === true;
 	// The schemas statuses turn into, read as calls read them (the source's,
 	// then the client's), then the errors added, each once. A plain union's
 	// members come after the schemas listed themselves, so a member doesn't
@@ -721,11 +849,25 @@ export function errorCodec(
 	// JSON when decoding. A `DecodeError` is always decoded, though the type
 	// leaves it out for a call that can't fail with one.
 	const members: ReadonlyArray<AnySchema> = [
-		httpErrorFromText(source.error ?? config?.defaultError),
+		httpErrorFromText(source.error ?? config?.defaultError, redact),
 		NetworkError,
 		DecodeError,
 		...tagged,
 		...(rest.length === 0 ? [] : [untaggedErrors(rest)]),
 	];
-	return Schema.Union(members as unknown as ReadonlyArray<Schema.Top>);
+	const errors = Schema.Union(members as unknown as ReadonlyArray<Schema.Top>);
+	if (!redact) {
+		return errors;
+	}
+	// With `redact`, the errors that carry a URL send its path, whichever
+	// member sends them, so a `TimeoutError` in `errors` does too.
+	return errors.pipe(
+		Schema.decodeTo(
+			Schema.toType(errors),
+			SchemaTransformation.transform<unknown, unknown>({
+				decode: (error) => error,
+				encode: redactUrls,
+			}),
+		),
+	);
 }
