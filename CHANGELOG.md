@@ -2,7 +2,10 @@
 
 All notable changes to `@monarcode/effetch`, newest first.
 
-## Unreleased
+## 0.1.1
+
+Adds one option to `Fetch.errorCodec`, and a page on using Effetch with
+Effect UI. Code written for 0.1.0 works as before. The changes since 0.1.0:
 
 ### Added
 
